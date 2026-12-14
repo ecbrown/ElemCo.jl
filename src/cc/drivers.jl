@@ -660,7 +660,7 @@ function fcidriver(EC::ECInfo; occa="-", occb="-", ciphi=false)
   end
   # restore occs
   EC.options.wf.occa, EC.options.wf.occb = save_occs
-  aim_post_run_hook!(EC; method=method, energy=E_FCI, rdm=aim_rdm)
+  aim_post_run_hook!(EC; method=method, energy=haskey(energies, method) ? energies[method] : nothing, rdm=aim_rdm)
   return energies
 end
 

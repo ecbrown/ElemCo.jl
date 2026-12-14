@@ -38,6 +38,7 @@ include("cc/laplace.jl")
 include("scf/orbtools.jl")
 include("interfaces/aim_wfx.jl")
 include("interfaces/aim_h5.jl")
+include("interfaces/aim_direct.jl")
 include("scf/localization.jl")
 include("scf/region.jl")
 include("integrals/pm_store.jl")
@@ -107,6 +108,7 @@ using .DMRG
 using .Interfaces
 using .AimInterface
 using .AimH5Interface
+using .AimDirectInterface
 using .TREXIO  # Use the standalone TREXIO module
 using .TrexioInterface
 using .VaspInterface
@@ -125,6 +127,7 @@ export @dfhf, @dfhf_positron, @dfuhf, @cc, @dfcc, @dfmp2, @bohf, @bouhf, @dfmcsc
 export @localize, @region
 export @fci, @ciphi, @sci, @ciϕ
 export @import_matrix, @export_molden, @export_wfx, export_aim_wfx, @export_aimh5, export_aim_h5
+export has_direct_libaim, run_aim_direct
 export @molpro_input, @molpro_output, @check_molproinfo
 # from Utils
 export last_energy

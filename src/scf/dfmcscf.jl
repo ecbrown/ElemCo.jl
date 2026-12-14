@@ -11,6 +11,7 @@ using ..ElemCo.IntegralTools
 using ..ElemCo.HF
 using ..ElemCo.QMTensors
 using ..ElemCo.Wavefunctions
+using ..ElemCo.AimInterface: aim_post_run_hook!
 
 export dfmcscf
 
@@ -1251,6 +1252,9 @@ function dfmcscf(EC::ECInfo)
   dump_orbitals(EC, SpinMatrix(cMO);
                 type=(gas_spec.n_gas > 1 || length(weights) > 1 ? "SA-GASSCF" : "DF-MCSCF"),
                 energies=ϵ, occupations=occupations)
+  aim_post_run_hook!(EC;
+                     method=(gas_spec.n_gas > 1 || length(weights) > 1 ? "SA-GASSCF" : "DF-MCSCF"),
+                     energy=ci_res.E_tot)
   return ci_res.E_tot
 end
 end #module

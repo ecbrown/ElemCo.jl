@@ -25,6 +25,7 @@ using ..ElemCo.PMStore
 using ..ElemCo.FCI
 using ..ElemCo.EOM
 using ..ElemCo.DfDump: dfdump
+using ..ElemCo.AimInterface: aim_post_run_hook!
 using LinearAlgebra: diag
 
 export ccdriver, dfccdriver, fcidriver, extrapolate
@@ -459,6 +460,7 @@ function ccdriver(EC::ECInfo, method; fcidump="", occa="-", occb="-")
   end
 
   draw_endline()
+  aim_post_run_hook!(EC; method=method_name(ecmethod), energy=haskey(energies, "E") ? energies["E"] : nothing, rdm=rdm)
   return energies
   finally
     # Always, error or not: a convergence failure must not leave the next driver call believing
@@ -552,6 +554,7 @@ function dfccdriver(EC::ECInfo, method)
     error("$main_name DF method not implemented!")
   end
 
+  local rdm = nothing
   if request_properties
     rdm = dfmp2_property_rdm(EC, ecmethod)
     if EC.options.cc.properties
@@ -582,6 +585,7 @@ function dfccdriver(EC::ECInfo, method)
   delete_temporary_files!(EC)
   restore_space!(EC, space_save)
   draw_endline()
+  aim_post_run_hook!(EC; method=main_name, energy=haskey(energies, "E") ? energies["E"] : nothing, rdm=rdm)
   return energies
 end
 
@@ -630,8 +634,10 @@ function fcidriver(EC::ECInfo; occa="-", occb="-", ciphi=false)
   E_FCI, fci_rdm = eval_fci(EC, energies["HF"]; ciphi=ciphi, return_rdm=request_properties)
   method = ciphi ? "CIPHI" : "FCI"
   energies = output_energy(EC, E_FCI, energies, method)
+  local aim_rdm = nothing
   if request_properties && !isnothing(fci_rdm)
     dipole_rdm, storage_rdm = fci_property_rdms(EC, fci_rdm[1], fci_rdm[2], closed_shell)
+    aim_rdm = storage_rdm
     if write_fci_dipole(EC, ciphi)
       dipole = correlated_dipole(EC, dipole_rdm)
       if isnothing(dipole)
@@ -654,6 +660,7 @@ function fcidriver(EC::ECInfo; occa="-", occb="-", ciphi=false)
   end
   # restore occs
   EC.options.wf.occa, EC.options.wf.occb = save_occs
+  aim_post_run_hook!(EC; method=method, energy=E_FCI, rdm=aim_rdm)
   return energies
 end
 

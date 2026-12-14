@@ -19,6 +19,7 @@ using ..ElemCo.FockFactory
 using ..ElemCo.Properties
 using ..ElemCo.DIIS
 using ..ElemCo.TensorTools
+using ..ElemCo.AimInterface: aim_post_run_hook!
 
 export dfhf, dfhf_positron, dfuhf, hf, uhf
 
@@ -397,6 +398,7 @@ function dfhf(EC::ECInfo{T}) where T
                   classes=classes, fock=SpinMatrix(fock))
   end
   energies = OutDict("HF"=>(EHF, "closed-shell DF-HF energy"), "E"=>(EHF, "closed-shell DF-HF energy"))
+  aim_post_run_hook!(EC; method="DF-HF", energy=EHF)
   return isnothing(dipole) ? energies : add_dipole_entries(energies, "DF-HF", dipole)
 end
 
@@ -444,6 +446,7 @@ function hf(EC::ECInfo{T}) where {T}
   println("HF energy: ", EHF)
   draw_endline()
   delete_temporary_files!(EC)
+  aim_post_run_hook!(EC; method="HF", energy=EHF)
   return OutDict("HF"=>(EHF, "closed-shell HF energy"),
                  "E"=>(EHF, "closed-shell HF energy"))
 end
@@ -489,6 +492,7 @@ function uhf(EC::ECInfo{T}) where {T}
   println("UHF energy: ", EHF)
   draw_endline()
   delete_temporary_files!(EC)
+  aim_post_run_hook!(EC; method="UHF", energy=EHF)
   return OutDict("UHF"=>(EHF, "UHF energy"),
                  "HF"=>(EHF, "UHF energy"),
                  "E"=>(EHF, "UHF energy"))
@@ -707,6 +711,7 @@ function dfuhf(EC::ECInfo{T}) where T
                   classes=classes, fock=fock)
   end
   energies = OutDict("UHF"=>(EHF,"DF-UHF energy"), "HF"=>(EHF,"DF-UHF energy"), "E"=>(EHF,"DF-UHF energy"))
+  aim_post_run_hook!(EC; method="DF-UHF", energy=EHF)
   return isnothing(dipole) ? energies : add_dipole_entries(energies, "DF-UHF", dipole)
 end
 

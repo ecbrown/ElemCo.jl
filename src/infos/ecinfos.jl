@@ -20,7 +20,7 @@ export delete_file!, delete_files!, delete_temporary_files!
 export file_description
 export isalphaspin, space4spin, spin4space, flipspin
 export get_options, with_local_options
-export FCIOptions, CIPHIOptions, RegionOptions, MemoryOptions
+export FCIOptions, CIPHIOptions, RegionOptions, MemoryOptions, McscfOptions
 export DEFAULT_ELTYPE, set_default_eltype!, ec_eltype
 
 include("options.jl")
@@ -133,6 +133,8 @@ mutable struct ECInfo{T<:Number} <: AbstractECInfo
   files::Dict{String,String}
   """ subspaces: 'o'ccupied, 'v'irtual, 'O'ccupied-β, 'V'irtual-β, ':'/'m'/'M' full MO. """
   space::Dict{Char,Vector{Int}}
+  """ auxiliary per-session wavefunction state (e.g. SA-GASSCF RDMs, correlated 1-RDMs). """
+  wf_extras::Dict{String,Any}
 end
 
 """
@@ -150,8 +152,9 @@ function ECInfo{T}(;
     ao_direct::Bool = false,
     files::Dict{String,String} = Dict{String,String}(),
     space::Dict{Char,Vector{Int}} = Dict{Char,Vector{Int}}(),
+    wf_extras::Dict{String,Any} = Dict{String,Any}(),
   ) where {T<:Number}
-  ECInfo{T}(scr, ext, verbosity, options, system, fd, ao_direct, files, space)
+  ECInfo{T}(scr, ext, verbosity, options, system, fd, ao_direct, files, space, wf_extras)
 end
 
 """

@@ -14,6 +14,32 @@ using ..ElemCo.Wavefunctions
 
 export dfmcscf
 
+include("gasscf_ci.jl")
+
+@inline function _mcscf_spaces(EC::ECInfo, nMO::Integer)
+  docc = EC.space['d']
+  act = EC.space['a']
+  occv = setdiff(1:nMO, union(docc, act))
+  return docc, act, occv
+end
+
+function _reduce_22_blocks(h_block, n_act::Int, inter_gas_pairs::Vector{Tuple{Int,Int}})
+  h_2121, h_3121, h_3131, h_2221_full, h_2231_full, h_2222_full, h_3221, h_3231, h_3222_full, h_3232 = h_block
+  n22 = length(inter_gas_pairs)
+  n21 = size(h_2121, 1)
+  n31 = size(h_3131, 1)
+  n32 = size(h_3232, 1)
+  if n22 == 0
+    return (h_2121, h_3121, h_3131, zeros(0, n21), zeros(0, n31), zeros(0, 0), h_3221, h_3231, zeros(n32, 0), h_3232)
+  end
+  lin_cm = [(u - 1) * n_act + t for (t, u) in inter_gas_pairs]
+  h_2221 = h_2221_full[lin_cm, :]
+  h_2231 = h_2231_full[lin_cm, :]
+  h_2222 = h_2222_full[lin_cm, lin_cm]
+  h_3222 = h_3222_full[:, lin_cm]
+  return (h_2121, h_3121, h_3131, h_2221, h_2231, h_2222, h_3221, h_3231, h_3222, h_3232)
+end
+
 """
     denMatCreate(EC::ECInfo)
 
@@ -43,8 +69,7 @@ fock_MO and fockClosed_MO are fock and fockClosed transformed into MO basis with
 Return matrix fock_MO and fockClosed_MO.
 """
 function dffockCAS(EC::ECInfo, μνL, μjL, μuL, cMO::Matrix, D1::Matrix)
-  occ2 = intersect(EC.space['o'],EC.space['O']) 
-  occ1o = setdiff(EC.space['o'],occ2)
+  occ2, occ1o, _ = _mcscf_spaces(EC, size(cMO, 2))
   CMO2 = cMO[:,occ2]
   CMOa = cMO[:,occ1o] 
 
@@ -73,8 +98,7 @@ Calculate the A-intermediate matrix in molecular orbital basis.
 return matrix A[p,q]
 """
 function dfACAS(EC::ECInfo, μuL, cMO::Matrix, D1::Matrix, D2, fock_MO::Matrix, fockClosed_MO::Matrix)
-  occ2 = intersect(EC.space['o'],EC.space['O'])
-  occ1o = setdiff(EC.space['o'],occ2)
+  occ2, occ1o, _ = _mcscf_spaces(EC, size(cMO, 2))
   CMOa = cMO[:,occ1o] 
   # Apj
   Apj = fock_MO[:, occ2] .* 2.0
@@ -95,18 +119,16 @@ The order of the elements in vector g_blockwise is vectorized g21, g31, g22, g32
 among which g21 = g[occ1o,occ2], g31 = g[occv,occ2], g22 = g[occ1o,occ1o], g32 = g[occv,occ1o]
 return vector g_blockwise
 """
-function calc_g(EC::ECInfo, A::Matrix)
+function calc_g(EC::ECInfo, A::Matrix, inter_gas_pairs::Vector{Tuple{Int,Int}}=Tuple{Int,Int}[])
   @mtensor g[r,s] := A[r,s] - A[s,r]
-  occ2 = intersect(EC.space['o'],EC.space['O'])
-  occ1o = setdiff(EC.space['o'],occ2)
-  occv = setdiff(1:size(A,1), EC.space['o'])
+  occ2, occ1o, occv = _mcscf_spaces(EC, size(A, 1))
   n_1o = size(occ1o, 1)
   n_2 = size(occ2,1)
   n_v = size(occv,1)
-  g21 =reshape(g[occ1o,occ2], n_1o * n_2)
-  g31 =reshape(g[occv,occ2], n_v * n_2)
-  g22 =reshape(g[occ1o,occ1o], n_1o * n_1o)
-  g32 =reshape(g[occv,occ1o], n_v * n_1o)
+  g21 = reshape(g[occ1o,occ2], n_1o * n_2)
+  g31 = reshape(g[occv,occ2], n_v * n_2)
+  g22 = Float64[g[occ1o[t], occ1o[u]] for (t, u) in inter_gas_pairs]
+  g32 = reshape(g[occv,occ1o], n_v * n_1o)
   g_blockwise = [g21;g31;g22;g32]
   g_blockwise .= g_blockwise .* 2.0
   return g_blockwise
@@ -285,9 +307,7 @@ Second Order Hessian includes fixed part 4 blocks,  2 SO part blocks, the rest 4
 Return h_2121, h_3121, h_3131, h_2221, h_2231, h_2222, h_3221, h_3231, h_3222, h_3232
 """
 function calc_h_SO(EC::ECInfo, μjL, μuL, abL, cMO::Matrix, D1::Matrix, D2, fock_MO::Matrix, fockClosed_MO::Matrix, A::Matrix)
-  occ2 = intersect(EC.space['o'],EC.space['O'])  
-  occ1o = setdiff(EC.space['o'],occ2)
-  occv = setdiff(1:size(cMO,2), EC.space['o'])
+  occ2, occ1o, occv = _mcscf_spaces(EC, size(cMO, 2))
   n_2 = size(occ2,1)
   n_1o = size(occ1o, 1)
   n_v = size(occv,1)
@@ -354,9 +374,7 @@ These 3 SCI blocks are returned as [1,1] zero matrix in this function, the calcu
 Return h_2121, h_3121, h_3131, h_2221, h_2231, h_2222, h_3221, h_3231, h_3222, h_3232
 """
 function calc_h_SO_SCI_original(EC::ECInfo, μjL, μuL, abL, cMO::Matrix, D1::Matrix, D2, fock_MO::Matrix, fockClosed_MO::Matrix, A::Matrix)
-  occ2 = intersect(EC.space['o'],EC.space['O'])
-  occ1o = setdiff(EC.space['o'],occ2)
-  occv = setdiff(1:size(cMO,2), EC.space['o'])
+  occ2, occ1o, occv = _mcscf_spaces(EC, size(cMO, 2))
   n_2 = size(occ2,1)
   n_1o = size(occ1o, 1)
   n_v = size(occv,1)
@@ -405,9 +423,7 @@ SCI Hessian includes fixed part 4 blocks, SCI special part 6 blocks, among which
 Return h_2121, h_3121, h_3131, h_2221, h_2231, h_2222, h_3221, h_3231, h_3222, h_3232
 """
 function calc_h_SCI(EC::ECInfo, μjL, μuL, cMO::Matrix, D1::Matrix, D2, fock_MO::Matrix, fockClosed_MO::Matrix, A::Matrix, HessianType::Symbol=:SCI)
-  occ2 = intersect(EC.space['o'],EC.space['O'])
-  occ1o = setdiff(EC.space['o'],occ2)
-  occv = setdiff(1:size(cMO,2), EC.space['o']) 
+  occ2, occ1o, occv = _mcscf_spaces(EC, size(cMO, 2))
   n_2 = size(occ2,1)
   n_1o = size(occ1o, 1)
   n_v = size(occv,1)
@@ -465,8 +481,7 @@ Calculate the energy with the given density matrices and (updated) cMO,
 ``E = (h_i^i + ^cf_i^i) + ^1D^t_u ^cf_t^u + 0.5 ^2D^{tv}_{uw} v_{tv}^{uw}``.
 """
 function calc_realE(EC::ECInfo, μuL, fockClosed_MO::Matrix, D1::Matrix, D2, cMO::Matrix)
-  occ2 = intersect(EC.space['o'],EC.space['O'])
-  occ1o = setdiff(EC.space['o'],occ2)
+  occ2, occ1o, _ = _mcscf_spaces(EC, size(cMO, 2))
   hsmall = load2idx(EC,"h_AA")
   CMO2 = cMO[:,occ2] 
   CMOa = cMO[:,occ1o]
@@ -512,11 +527,9 @@ end
 Calculate the SO part of σ which are from the 3 non-zero blocks of SO Hessian.
 Return vector σ in the order of [σ21;σ31;σ22;σ32]
 """
-function Hx_SO(h_3131, h_3231, h_3121, x, num_MO)
+function Hx_SO(h_3131, h_3231, h_3121, x, num_MO, n22::Int=num_MO[2]*num_MO[2])
   n21 = size(h_3121,2)
   n31 = size(h_3231,2)
-  n_2,n_1o,n_v = num_MO
-  n22 = n_1o * n_1o
   x21 = x[1:n21] 
   x31 = x[n21+1:n21+n31]
   x32 = x[n21+n31+n22+1:end]
@@ -536,10 +549,8 @@ Calculate the SCI part of σ which are from 3 blocks which are zero from the Hes
 SO_SCI, SO_SCI_original, SCI Hessians need this function
 Return vector σ in the order of [σ21;σ31;σ22;σ32]
 """
-function Hx_SCI(EC::ECInfo, fock_MO::Matrix, cMO::Matrix, x::Vector, num_MO, D1::Matrix)
-  occ2 = intersect(EC.space['o'],EC.space['O'])
-  occ1o = setdiff(EC.space['o'],occ2)
-  occv = setdiff(1:size(cMO,1), EC.space['o'])
+function Hx_SCI(EC::ECInfo, fock_MO::Matrix, cMO::Matrix, x::Vector, num_MO, D1::Matrix, n22::Int=num_MO[2]*num_MO[2])
+  occ2, occ1o, occv = _mcscf_spaces(EC, size(cMO, 2))
   Fab = fock_MO[occv,occv]
   Fij = fock_MO[occ2,occ2]
   Fiv = fock_MO[occ2,occ1o]
@@ -548,7 +559,6 @@ function Hx_SCI(EC::ECInfo, fock_MO::Matrix, cMO::Matrix, x::Vector, num_MO, D1:
   n_2,n_1o,n_v = num_MO
   n21 = n_1o * n_2
   n31 = n_v * n_2
-  n22 = n_1o * n_1o
   x21 = x[1:n21] 
   x31 = x[n21+1:n21+n31]
   x32 = x[n21+n31+n22+1:end]
@@ -587,11 +597,12 @@ Return vector σ in the order of [σ[1];σ21;σ31;σ22;σ32]
 function H_multiply(EC::ECInfo, fock_MO::Matrix, cMO::Matrix, D1::Matrix, v::Vector, num_MO, g::Vector, λ::Number, 
   h_block::NTuple{10, Matrix{Float64}}, HessianType::Symbol)
   h_2121, h_3121, h_3131, h_2221, h_2231, h_2222, h_3221, h_3231, h_3222, h_3232 = h_block
+  n22 = size(h_2222, 1)
   σ = Hx_common(h_2121, h_2221, h_3221, h_2231, h_2222, h_3222, h_3232, v[2:end])
   if HessianType == :SO
-    σ += Hx_SO(h_3131, h_3231, h_3121, v[2:end], num_MO)
+    σ += Hx_SO(h_3131, h_3231, h_3121, v[2:end], num_MO, n22)
   else
-    σ += Hx_SCI(EC, fock_MO, cMO, v[2:end], num_MO, D1)
+    σ += Hx_SCI(EC, fock_MO, cMO, v[2:end], num_MO, D1, n22)
   end
   σ_hb = [[g'*v[2:end].* λ];σ]
   σ_hb[2:end] .+= g .* v[1] .*λ # should be g * 1.0
@@ -612,15 +623,14 @@ convTrack is to decide whether the tracking of eigenvectors is used
 function davidson!(EC::ECInfo, eigenvec::Vector, N::Integer, n_max::Integer, thres::Number,  num_MO::Vector{Int64},
   h_block::NTuple{10, Matrix{Float64}}, g::Vector, λ::Number, initVecType::Symbol, 
   fock_MO::Matrix, cMO::Matrix, HessianType::Symbol, D1::Matrix, convTrack::Bool=false)
+  n_max = max(4, min(n_max, N))
   V = zeros(N,n_max)
   σ = zeros(N,n_max)
   h = zeros(n_max,n_max)
   ac = zeros(n_max)
   ε = zeros(n_max)
   n_MO = size(cMO,2)
-  occ2 = intersect(EC.space['o'],EC.space['O']) 
-  occ1o = setdiff(EC.space['o'],occ2)
-  occv = setdiff(1:n_MO, EC.space['o'])
+  occ2, occ1o, occv = _mcscf_spaces(EC, n_MO)
   eigvec_index = 1
   pick_vec = 6
   converged = false
@@ -630,41 +640,53 @@ function davidson!(EC::ECInfo, eigenvec::Vector, N::Integer, n_max::Integer, thr
     H0_hb = [[0.];diag(h_2121);diag(h_3131);diag(h_2222);diag(h_3232)]
   else
     h3131_SCIdiag = zeros(n_v,n_2)
-    h3131_SCIdiag .+= 4.0 * diag(fock_MO[occv,occv])
-    h3131_SCIdiag .-= 4.0 * reshape(diag(fock_MO[occ2,occ2]), 1, n_2)
+    if n_v > 0 && n_2 > 0
+      h3131_SCIdiag .+= 4.0 * diag(fock_MO[occv,occv])
+      h3131_SCIdiag .-= 4.0 * reshape(diag(fock_MO[occ2,occ2]), 1, n_2)
+    end
     h3131_SCIdiag = reshape(h3131_SCIdiag, n_v*n_2)
     H0_hb = [[0.];diag(h_2121);h3131_SCIdiag;diag(h_2222);diag(h_3232)]
   end
   initGuessIndex = findmax(abs.(H0_hb))[2]
-  numInitialVectors = 0 
+  numInitialVectors = 0
+  effInitType = (initVecType == :GRADIENT_SETPLUS && N < 3) ? :GRADIENT_SET : initVecType
 
-  if initVecType == :INHERIT
+  if effInitType == :INHERIT
     eigenvec .= eigenvec ./ norm(eigenvec)
     numInitialVectors = 1
     V[:,1] = eigenvec
-  elseif initVecType == :GRADIENT_SET
+  elseif effInitType == :GRADIENT_SET
     V[1,1] = 1.0
     g_r = g + rand(size(g,1)) .* 0.02 .- 0.01
-    eigenvec .= [[0.];g_r] ./ norm(g_r)
+    gn = norm(g_r)
+    eigenvec .= [[0.];g_r] ./ (gn > 1e-14 ? gn : 1.0)
     V[:,2] = eigenvec
     σ[:,1] = H_multiply(EC, fock_MO, cMO, D1, V[:,1], num_MO, g, λ, h_block, HessianType)
     numInitialVectors = 2
-  elseif initVecType == :GRADIENT_SETPLUS
+  elseif effInitType == :GRADIENT_SETPLUS
     V[1,1] = 1.0
     g_r = g 
-    eigenvec .= [[0.];g_r] ./ norm(g_r)
+    gn = norm(g_r)
+    eigenvec .= [[0.];g_r] ./ (gn > 1e-14 ? gn : 1.0)
     V[:,2] = eigenvec
     σ[:,1] = H_multiply(EC, fock_MO, cMO, D1, V[:,1], num_MO, g, λ, h_block, HessianType)
     σ[:,2] = H_multiply(EC, fock_MO, cMO, D1, V[:,2], num_MO, g, λ, h_block, HessianType)
     V[initGuessIndex, 3] = 1.0
     eigenvec = V[:,3]
     eigenvec .= eigenvec - V[initGuessIndex,2].* V[:,2]
-    eigenvec .= eigenvec ./ norm(eigenvec)
-    V[:,3] = eigenvec
-    newh_hb = V' * σ[:,2]
-    h[:,2] = newh_hb
-    h[2,:] = newh_hb
-    numInitialVectors = 3
+    en = norm(eigenvec)
+    if en > 1e-12
+      eigenvec .= eigenvec ./ en
+      V[:,3] = eigenvec
+      newh_hb = V' * σ[:,2]
+      h[:,2] = newh_hb
+      h[2,:] = newh_hb
+      numInitialVectors = 3
+    else
+      V[:,3] .= 0.0
+      eigenvec = V[:,2]
+      numInitialVectors = 2
+    end
   end
   
   davCounti = 0
@@ -691,7 +713,12 @@ function davidson!(EC::ECInfo, eigenvec::Vector, N::Integer, n_max::Integer, thr
     eigenvec[isinf.(eigenvec)] .= 1e8
     c = transpose(eigenvec) * V
     eigenvec = eigenvec - V * transpose(c)
-    eigenvec = eigenvec./norm(eigenvec)
+    en = norm(eigenvec)
+    if en < 1e-14
+      converged = true
+      break
+    end
+    eigenvec = eigenvec./en
     V[:,i] = eigenvec
   end
   if !converged
@@ -711,7 +738,7 @@ Return λ and x.
 function λTuning(EC::ECInfo, trust::Number, maxit4λ::Integer, λmax::Number, λ::Number, g::Vector, vec::Vector, num_MO::Vector{Int64}, 
   h_block::NTuple{10, Matrix{Float64}}, initVecType::Symbol, fock_MO::Matrix, cMO::Matrix, HessianType::Symbol, D1::Matrix, reject::Bool)
   davCount = 0
-  N_rk = (num_MO[2]+num_MO[3]) * (num_MO[1]+num_MO[2])
+  N_rk = length(g)
   x = zeros(N_rk)
   λl = 1.0
   λr = λmax
@@ -792,22 +819,23 @@ end
 calculate orbital-rotational matrix U (approximately unitary because of the anti-hermitian property of the R
 which is constructed from `x`).
 """
-function calc_U(EC::ECInfo, N_MO::Integer, x::Vector)
-  occ2 = intersect(EC.space['o'],EC.space['O']) 
-  occ1o = setdiff(EC.space['o'],occ2)
-  occv = setdiff(1:N_MO, EC.space['o'])
+function calc_U(EC::ECInfo, N_MO::Integer, x::Vector, inter_gas_pairs::Vector{Tuple{Int,Int}}=Tuple{Int,Int}[])
+  occ2, occ1o, occv = _mcscf_spaces(EC, N_MO)
   n_2 = size(occ2,1)
   n_1o = size(occ1o, 1)
   n_v = size(occv,1)
+  n_22 = length(inter_gas_pairs)
   R = zeros(N_MO,N_MO)
   R[occ1o,occ2] = reshape(x[1:n_1o*n_2], n_1o, n_2)
   R[occv,occ2] = reshape(x[n_1o*n_2+1:n_1o*n_2+n_v*n_2], n_v, n_2)
-  R[occv,occ1o] = reshape(x[n_1o*n_2+n_v*n_2+n_1o*n_1o+1:end], n_v, n_1o)
+  R[occv,occ1o] = reshape(x[n_1o*n_2+n_v*n_2+n_22+1:end], n_v, n_1o)
   R = R-R'
-  R[occ1o,occ1o] = reshape(x[n_1o*n_2+n_v*n_2+1:n_1o*n_2+n_v*n_2+n_1o*n_1o], n_1o, n_1o)
-  U = 1.0 * Matrix(I,N_MO,N_MO) + R
-  U = U + 1/2 .* R*R + 1/6 .* R*R*R + 1/24 .* R*R*R*R
-  return U
+  for (p, (t, u)) in enumerate(inter_gas_pairs)
+    xp = x[n_1o*n_2 + n_v*n_2 + p]
+    R[occ1o[t], occ1o[u]] = xp
+    R[occ1o[u], occ1o[t]] = -xp
+  end
+  return exp(R)
 end
 
 """
@@ -856,14 +884,75 @@ function print_initial(Enuc::Float64, HessianType::Symbol)
   println("Hessian Type: ", HessianTypeString)
 end
 
+function _solve_active_gas_ci(EC::ECInfo, μuL, fockClosed_MO::Matrix,
+                              cMO::Matrix, docc::Vector{Int}, act::Vector{Int},
+                              gas_basis::GasBasis, weights::Vector{Float64},
+                              Enuc::Float64, prev_ci_vecs)
+  hsmall = load2idx(EC, "h_AA")
+  CMO2 = cMO[:, docc]
+  CMOa = cMO[:, act]
+  @mtensor e_core_h = CMO2[μ, i] * hsmall[μ, ν] * CMO2[ν, i]
+  e_core_f = isempty(docc) ? 0.0 : tr(fockClosed_MO[docc, docc])
+  E_core = Enuc + e_core_h + e_core_f
+
+  h_act = Matrix{Float64}(0.5 .* (fockClosed_MO[act, act] .+ fockClosed_MO[act, act]'))
+  @mtensor tuL[t, u, L] := μuL[μ, u, L] * CMOa[μ, t]
+  @mtensor eri_act[t, u, v, w] := tuL[t, u, L] * tuL[v, w, L]
+
+  nstates = length(weights)
+  mc_opts = EC.options.mcscf
+  ci_evals, ci_vecs, ci_conv = solve_gas_ci(
+    h_act, eri_act, gas_basis, nstates;
+    maxit=mc_opts.ci_maxit,
+    tol=mc_opts.ci_tol,
+    dense_max_det=mc_opts.dense_ci_max_det,
+    prev_vecs=prev_ci_vecs
+  )
+
+  nact = length(act)
+  D1_states = Vector{Matrix{Float64}}(undef, nstates)
+  P2_states = Vector{Array{Float64,4}}(undef, nstates)
+  D1_sa = zeros(Float64, nact, nact)
+  P2_sa = zeros(Float64, nact, nact, nact, nact)
+
+  for r in 1:nstates
+    d1_r, p2_r, _, _ = compute_gas_rdms(gas_basis, view(ci_vecs, :, r))
+    D1_states[r] = d1_r
+    P2_states[r] = p2_r
+    w_r = weights[r]
+    D1_sa .+= w_r .* d1_r
+    P2_sa .+= w_r .* p2_r
+  end
+  D2_sa = symmetrize_chemist_d2(P2_sa)
+  state_energies = E_core .+ ci_evals
+  E_tot_sa = dot(weights, state_energies)
+  return (E_elec=E_tot_sa - Enuc, E_tot=E_tot_sa, state_energies=state_energies,
+          D1_sa=D1_sa, P2_sa=P2_sa, D2_sa=D2_sa,
+          D1_states=D1_states, P2_states=P2_states,
+          ci_vecs=ci_vecs, ci_conv=ci_conv)
+end
+
+function _normalize_state_weights(nstates::Int, weights::Vector{Float64})
+  nstates >= 1 || error("mcscf.nstates must be >= 1, got $nstates.")
+  if isempty(weights)
+    return fill(1.0 / nstates, nstates)
+  end
+  length(weights) == nstates || error("mcscf.weights length ($(length(weights))) must match mcscf.nstates ($nstates).")
+  all(>=(0.0), weights) || error("mcscf.weights must be non-negative.")
+  wsum = sum(weights)
+  wsum > 0.0 || error("Sum of mcscf.weights must be positive.")
+  return Float64.(weights) ./ wsum
+end
+
 """
     dfmcscf(EC::ECInfo)
 
-Main body of Density-Fitted Multi-Configurational Self-Consistent-Field method
+Main body of Density-Fitted State-Averaged GAS-SCF / MCSCF (`N_GAS = 1..8`).
 """
 function dfmcscf(EC::ECInfo)
   HessianType = EC.options.scf.HessianType
-  print_info("DF-MCSCF")
+  mc_opts = EC.options.mcscf
+  print_info(mc_opts.nstates > 1 || length(mc_opts.gas_orbs) > 1 ? "DF-SA-GASSCF" : "DF-MCSCF")
   setup_space_system!(EC)
   Enuc = generate_AO_DF_integrals(EC, "jkfit")
   print_initial(Enuc, HessianType)
@@ -871,46 +960,70 @@ function dfmcscf(EC::ECInfo)
   #load info
   sao = load2idx(EC,"S_AA")
   nAO = size(sao,2) # number of atomic orbitals
-  docc = EC.space['d'] # doubly occupied orbitals
-  act = EC.space['a'] # active orbitals
-  occv = setdiff(1:nAO, union(EC.space['d'], EC.space['a'])) # virtual orbitals
-  ndocc = size(docc,1)
-  nact = size(act, 1)
-  n_v = size(occv,1)
-  num_MO = [ndocc,nact,n_v]
-  N_rk = (nact+n_v) * (ndocc+nact)
+  cMO = guess_orb(EC, EC.options.scf.guess).α
+  nMO = size(cMO, 2)
 
-  # initial guess for inherit initial guess
-  vec = rand(N_rk+1)
-  vec = vec ./ norm(vec)
-  inherit_large = true
-  reject = false
-  if size(act,1) == 0
+  # Infer active space from gas_orbs if wf.active was left at default "-" and system is closed-shell
+  if isempty(EC.space['a']) && !isempty(mc_opts.gas_orbs)
+    nact_req = sum(mc_opts.gas_orbs)
+    nelec_tot = length(EC.space['o']) + length(EC.space['O'])
+    n_act_elec_guess = if !isempty(mc_opts.gas_bounds) && !mc_opts.gas_cumulative
+      clamp(round(Int, 0.5 * (sum(first, mc_opts.gas_bounds) + sum(last, mc_opts.gas_bounds))), 0, nelec_tot)
+    else
+      min(2 * length(EC.space['d']), nact_req)
+    end
+    if isodd(nelec_tot - n_act_elec_guess)
+      n_act_elec_guess = max(0, n_act_elec_guess - 1)
+    end
+    nclosed = (nelec_tot - n_act_elec_guess) ÷ 2
+    EC.space['a'] = collect((nclosed + 1):(nclosed + nact_req))
+    EC.space['d'] = setdiff(EC.space['d'], EC.space['a'])
+  end
+
+  docc, act, occv = _mcscf_spaces(EC, nMO)
+  ndocc = length(docc)
+  nact = length(act)
+  n_v = length(occv)
+  if nact == 0
     error("NO ACTIVE ORBITALS, PLEASE USE DFHF")
   end
 
-  # cMO and density matrices initialization
-  cMO = guess_orb(EC, EC.options.scf.guess).α
-  D1, D2 = denMatCreate(EC)
+  n_alpha_act = length(intersect(EC.space['o'], act))
+  n_beta_act = length(intersect(EC.space['O'], act))
+  n_act_elec = n_alpha_act + n_beta_act
+  gas_spec = build_gas_spec(nact, n_act_elec, mc_opts.gas_orbs, mc_opts.gas_bounds, mc_opts.gas_cumulative)
+  gas_basis = build_gas_basis(nact, n_alpha_act, n_beta_act, gas_spec)
+  weights = _normalize_state_weights(mc_opts.nstates, mc_opts.weights)
+
+  println("Active space: ($n_act_elec e, $nact o), N_GAS=$(gas_spec.n_gas), orbs=$(gas_spec.orbs), bounds=$(gas_spec.bounds), nstates=$(mc_opts.nstates), ndet=$(length(gas_basis.dets))")
+
+  num_MO = [ndocc, nact, n_v]
+  n_22 = length(gas_spec.inter_gas_pairs)
+  N_rk = nact * ndocc + n_v * ndocc + n_22 + n_v * nact
+
+  # initial guess for inherit initial guess
+  vec = N_rk > 0 ? (v = ones(N_rk + 1); v ./ norm(v)) : zeros(1)
+  inherit_large = true
+  reject = false
 
   # macro loop parameters initialisation
-  g = [1]
+  g = zeros(N_rk)
   E_former = 0.0
   trust = 0.632
   λ = 0.5 * EC.options.scf.lambdaMax
   t0 = time_ns()
-  x = []
+  x = zeros(N_rk)
   davCount = 0
   λSearchIt = 0
   trustTune = true
   E_2o = 0.0
   E = 0.0
   prev_cMO = deepcopy(cMO)
-  prev_A = zeros(N_rk,N_rk)
+  prev_A = zeros(nMO, nMO)
   prev_g = zeros(N_rk)
   μνL = load3idx(EC,"AAL")
-  prev_fock_MO = zeros(nAO,nAO)
-  prev_fockClosed_MO = zeros(nAO,nAO)
+  prev_fock_MO = zeros(nMO, nMO)
+  prev_fockClosed_MO = zeros(nMO, nMO)
   Es = Array{Float64}(undef,0)
   davidsonSteps = Array{Int}(undef,0)
   gnorms = Array{Float64}(undef,0)
@@ -930,20 +1043,38 @@ function dfmcscf(EC::ECInfo)
   convAccumu = false
   convCount = 0
 
+  ci_res = nothing
+  prev_ci_res = nothing
+  prev_ci_vecs = nothing
+
   # macro loop, g and h updated
   iteration = 0
   while iteration < EC.options.scf.maxit && !converged
-    # calc energy E with updated cMO
+    # calc integrals, GAS-CI RDMs, and energy E with updated cMO
     @mtensor μjL[μ,j,L] = μνL[μ,ν,L] * cMO[:,docc][ν,j]
     @mtensor μuL[μ,u,L] = μνL[μ,ν,L] * cMO[:,act][ν,u]
-    fock_MO, fockClosed_MO= dffockCAS(EC, μνL, μjL, μuL, cMO, D1)
+    fockClosed_only = dffockCAS(EC, μνL, μjL, μuL, cMO, zeros(nact, nact))[2]
+    ci_res = _solve_active_gas_ci(EC, μuL, fockClosed_only, cMO, docc, act,
+                                  gas_basis, weights, Enuc, prev_ci_vecs)
+    D1 = ci_res.D1_sa
+    D2 = ci_res.D2_sa
+    fock_MO, fockClosed_MO = dffockCAS(EC, μνL, μjL, μuL, cMO, D1)
     E_former = E
-    E = calc_realE(EC, μuL, fockClosed_MO, D1, D2, cMO)
+    E = ci_res.E_elec
     A = dfACAS(EC, μuL, cMO, D1, D2, fock_MO, fockClosed_MO)
-    g = calc_g(EC, A)
+    g = calc_g(EC, A, gas_spec.inter_gas_pairs)
     push!(Es, E+Enuc)
     push!(davidsonSteps, davCount)
     push!(gnorms, norm(g))
+
+    if N_rk == 0
+      println("No non-redundant orbital rotations (N_rk = 0); converged from active CI.")
+      prev_fock_MO = deepcopy(fock_MO)
+      prev_fockClosed_MO = deepcopy(fockClosed_MO)
+      converged = true
+      break
+    end
+
     # check if reject the update and tune trust
     if iteration > 0
       tt = (time_ns() - t0)/10^9
@@ -973,11 +1104,14 @@ function dfmcscf(EC::ECInfo)
         E = E_former
         fock_MO = deepcopy(prev_fock_MO)
         fockClosed_MO = deepcopy(prev_fockClosed_MO)
+        ci_res = prev_ci_res
+        D1 = ci_res.D1_sa
+        D2 = ci_res.D2_sa
         inherit_large = false
-      elseif E_former - E < energyThreshold && E < E_former && norm(g) < eThreg
+      elseif abs(E_former - E) < energyThreshold && norm(g) < eThreg
         converged = true
         println("Converged!")
-      elseif E_former - E < energyThreshold && E < E_former
+      elseif E_former - E < energyThreshold && E <= E_former
         convAccumu = true
         convCount += 1
       elseif E_former - E > energyThreshold
@@ -989,35 +1123,44 @@ function dfmcscf(EC::ECInfo)
       println("Initial energy: ", E+Enuc)
       println("Initial norm of g: ", norm(g))
       println("Iter     Energy      DE           norm(g)       Time      trust        sumx2        α      microIter")
+      if norm(g) < eThreg
+        converged = true
+        println("Converged at initial orbitals!")
+      end
     end
-    if convCount == 10
+    if converged || convCount == 10
+      prev_fock_MO = deepcopy(fock_MO)
+      prev_fockClosed_MO = deepcopy(fockClosed_MO)
       break
     end
     prev_g = deepcopy(g)
     prev_A = deepcopy(A)
     prev_fock_MO = deepcopy(fock_MO)
     prev_fockClosed_MO = deepcopy(fockClosed_MO)
+    prev_ci_res = ci_res
+    prev_ci_vecs = ci_res.ci_vecs
     if norm(g) < 1e-5 && HessianType == :SO
       break
     end
     # calculate h with updated cMO
     if HessianType == :SO
       @mtensor abL[a,b,L] := μνL[μ,ν,L] * cMO[:,occv][μ,a] * cMO[:,occv][ν,b]
-      h_block = calc_h_SO(EC, μjL, μuL, abL, cMO, D1, D2, fock_MO, fockClosed_MO, A)
+      h_block_full = calc_h_SO(EC, μjL, μuL, abL, cMO, D1, D2, fock_MO, fockClosed_MO, A)
       abL = 0
     elseif HessianType == :SO_SCI && EC.options.scf.SO_SCI_origin== true
       @mtensor abL[a,b,L] := μνL[μ,ν,L] * cMO[:,occv][μ,a] * cMO[:,occv][ν,b]
-      h_block = calc_h_SO_SCI_original(EC, μjL, μuL, abL, cMO, D1, D2, fock_MO, fockClosed_MO, A)
+      h_block_full = calc_h_SO_SCI_original(EC, μjL, μuL, abL, cMO, D1, D2, fock_MO, fockClosed_MO, A)
       abL = 0
     else
-      h_block = calc_h_SCI(EC, μjL, μuL, cMO, D1, D2, fock_MO, fockClosed_MO, A, HessianType)
+      h_block_full = calc_h_SCI(EC, μjL, μuL, cMO, D1, D2, fock_MO, fockClosed_MO, A, HessianType)
     end
+    h_block = _reduce_22_blocks(h_block_full, nact, gas_spec.inter_gas_pairs)
 
     # λ tuning loop (micro loop)
     if inherit_large == false
-      vec = rand(N_rk+1)
-      vec = vec./norm(vec)
-      inherit_large == true
+      vec = ones(N_rk + 1)
+      vec .= vec ./ norm(vec)
+      inherit_large = true
     end
     λ, x, vec, davCount, λSearchIt, trustTune = λTuning(EC, trust, EC.options.scf.maxit4lambda, λmax, λ, g, vec, num_MO, h_block, EC.options.scf.initVecType, fock_MO, cMO, HessianType, D1, reject)
 
@@ -1025,19 +1168,18 @@ function dfmcscf(EC::ECInfo)
     h_2121, h_3121, h_3131, h_2221, h_2231, h_2222, h_3221, h_3231, h_3222, h_3232 = h_block
     σ = Hx_common(h_2121, h_2221, h_3221, h_2231, h_2222, h_3222, h_3232, x)
     if HessianType == :SO
-      σ .+= Hx_SO(h_3131, h_3231, h_3121, x, num_MO)
+      σ .+= Hx_SO(h_3131, h_3231, h_3121, x, num_MO, n_22)
     else
-      σ .+= Hx_SCI(EC, fock_MO, cMO, x, num_MO, D1)
+      σ .+= Hx_SCI(EC, fock_MO, cMO, x, num_MO, D1, n_22)
     end
     E_2o = sum(g .* x) + 0.5*(transpose(x) * σ)
 
     # calc rotation matrix U
-    U = calc_U(EC, nAO, x)
-    #println("difference between U and a real unitary matrix: ", sum((U'*U-I).^2))
+    U = calc_U(EC, nMO, x, gas_spec.inter_gas_pairs)
 
     # update cMO with U
     prev_cMO = deepcopy(cMO)
-    cMO = cMO*U
+    cMO = cMO * U
 
     # reorthogonalize molecular orbitals
     smo = cMO' * sao * cMO
@@ -1046,12 +1188,69 @@ function dfmcscf(EC::ECInfo)
   if !converged
     println("Not converged!")
   end
+
+  # Final self-consistent GAS-CI evaluation on final cMO
+  @mtensor μjL[μ,j,L] = μνL[μ,ν,L] * cMO[:,docc][ν,j]
+  @mtensor μuL[μ,u,L] = μνL[μ,ν,L] * cMO[:,act][ν,u]
+  fockClosed_only = dffockCAS(EC, μνL, μjL, μuL, cMO, zeros(nact, nact))[2]
+  ci_res = _solve_active_gas_ci(EC, μuL, fockClosed_only, cMO, docc, act,
+                                gas_basis, weights, Enuc, prev_ci_vecs)
+  D1_sa = ci_res.D1_sa
+  fock_MO, fockClosed_MO = dffockCAS(EC, μνL, μjL, μuL, cMO, D1_sa)
+  E = ci_res.E_elec
+
   delete_temporary_files!(EC)
-  occupations = zeros(size(cMO,2))
-  occupations[EC.space['d']] .= 2.0
-  occupations[EC.space['a']] .= 1.0 # TODO: use the real occupation numbers from 1RDM
-  ϵ = diag(prev_fock_MO+prev_fockClosed_MO)
-  dump_orbitals(EC, SpinMatrix(cMO); type="DF-MCSCF", energies=ϵ, occupations=occupations)
-  return E+Enuc
+  occupations = zeros(nMO)
+  occupations[docc] .= 2.0
+  occupations[act] .= diag(D1_sa)
+  ϵ = diag(fock_MO + fockClosed_MO)
+
+  if mc_opts.store_state_rdms
+    n_states = length(weights)
+    D1_full_sa = zeros(Float64, nMO, nMO)
+    for i in docc
+      D1_full_sa[i, i] = 2.0
+    end
+    D1_full_sa[act, act] .= D1_sa
+
+    D1_full_states = Vector{Matrix{Float64}}(undef, n_states)
+    for r in 1:n_states
+      dm = zeros(Float64, nMO, nMO)
+      for i in docc
+        dm[i, i] = 2.0
+      end
+      dm[act, act] .= ci_res.D1_states[r]
+      D1_full_states[r] = dm
+    end
+
+    EC.wf_extras["mcscf"] = Dict{String,Any}(
+      "method" => (gas_spec.n_gas > 1 || n_states > 1) ? "SA-GASSCF" : "DF-CASSCF",
+      "cMO" => copy(cMO),
+      "docc" => copy(docc),
+      "act" => copy(act),
+      "occv" => copy(occv),
+      "n_gas" => gas_spec.n_gas,
+      "gas_orbs" => copy(gas_spec.orbs),
+      "gas_bounds" => copy(gas_spec.bounds),
+      "gas_cumulative" => gas_spec.cumulative,
+      "nstates" => n_states,
+      "weights" => copy(weights),
+      "state_energies" => copy(ci_res.state_energies),
+      "sa_energy" => ci_res.E_tot,
+      "D1_sa" => copy(D1_sa),
+      "P2_sa" => copy(ci_res.P2_sa),
+      "D1_states" => ci_res.D1_states,
+      "P2_states" => ci_res.P2_states,
+      "D1_full_sa" => D1_full_sa,
+      "D1_full_states" => D1_full_states,
+      "orbital_energies" => copy(ϵ),
+      "occupations" => copy(occupations),
+    )
+  end
+
+  dump_orbitals(EC, SpinMatrix(cMO);
+                type=(gas_spec.n_gas > 1 || length(weights) > 1 ? "SA-GASSCF" : "DF-MCSCF"),
+                energies=ϵ, occupations=occupations)
+  return ci_res.E_tot
 end
 end #module

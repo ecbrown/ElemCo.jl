@@ -150,6 +150,32 @@ end
   """`⟨""⟩` Minimal basis set for SAD guess. If empty, use `"minao"` type from basis Dict, or `"minao"` basis as fallback. """
   minao::String = ""
 end
+
+"""
+  Options for state-averaged GAS-SCF / CASSCF (`@dfmcscf`).
+
+  $(TYPEDFIELDS)
+"""
+@kwdef mutable struct McscfOptions
+  """`⟨1⟩` number of CI roots in the active space (state-averaged when > 1). """
+  nstates::Int = 1
+  """`⟨Float64[]⟩` state-averaging weights (normalized internally; empty = equal weights). """
+  weights::Vector{Float64} = Float64[]
+  """`⟨Int[]⟩` number of spatial orbitals in each GAS subspace (`N_GAS = 1..8`; empty = 1 CAS space). """
+  gas_orbs::Vector{Int} = Int[]
+  """`⟨Tuple{Int,Int}[]⟩` `(min_e, max_e)` electron occupation bounds for each GAS subspace (`N_GAS = 1..8`). """
+  gas_bounds::Vector{Tuple{Int,Int}} = Tuple{Int,Int}[]
+  """`⟨false⟩` if `true`, interpret `gas_bounds` as cumulative bounds on `sum_{K=1..I} n_e(GAS_K)`. """
+  gas_cumulative::Bool = false
+  """`⟨100⟩` maximum Davidson CI iterations per macro-iteration. """
+  ci_maxit::Int = 100
+  """`⟨1.e-10⟩` CI residual convergence threshold. """
+  ci_tol::Float64 = 1.e-10
+  """`⟨500⟩` maximum determinant count for exact dense diagonalization before switching to Davidson. """
+  dense_ci_max_det::Int = 500
+  """`⟨true⟩` store state-averaged and state-specific 1-RDMs and active 2-RDMs on `EC.wf_extras`. """
+  store_state_rdms::Bool = true
+end
   
 """ 
   Options for Coupled-Cluster calculation.
@@ -633,6 +659,8 @@ end
   wf::WfOptions = WfOptions()
   """ SCF options ([`ScfOptions`](@ref)). """
   scf::ScfOptions = ScfOptions()
+  """ MCSCF / SA-GASSCF options ([`McscfOptions`](@ref)). """
+  mcscf::McscfOptions = McscfOptions()
   """ Integral options ([`IntOptions`](@ref)). """
   int::IntOptions = IntOptions()
   """ Coupled-Cluster options ([`CcOptions`](@ref)). """

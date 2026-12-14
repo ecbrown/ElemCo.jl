@@ -595,6 +595,7 @@ function _print_wrapped_reals(io::IO, vals::AbstractVector{Float64}; per_line::I
 end
 
 """
+    write_aim_wfx(io::IO, p::AimPayload)
     write_aim_wfx(path::AbstractString, p::AimPayload)
 
 Serialize `p::AimPayload` in canonical `AIM-WFX-3.0` format.
@@ -602,6 +603,12 @@ Serialize `p::AimPayload` in canonical `AIM-WFX-3.0` format.
 function write_aim_wfx(path::AbstractString, p::AimPayload)
   mkpath(dirname(abspath(path)))
   open(path, "w") do io
+    write_aim_wfx(io, p)
+  end
+  return path
+end
+
+function write_aim_wfx(io::IO, p::AimPayload)
     println(io, "<Title>")
     println(io, " ", p.title)
     println(io, "</Title>")
@@ -769,8 +776,7 @@ function write_aim_wfx(path::AbstractString, p::AimPayload)
     @printf(io, " %22.15E\n", p.virial)
     println(io, "</Virial Ratio (-V/T)>")
     println(io, "<End of WFX File>")
-  end
-  return path
+  return io
 end
 
 """

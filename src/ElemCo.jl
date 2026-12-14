@@ -37,6 +37,7 @@ include("solvers/davidson.jl")
 include("cc/laplace.jl")
 include("scf/orbtools.jl")
 include("interfaces/aim_wfx.jl")
+include("interfaces/aim_h5.jl")
 include("scf/localization.jl")
 include("scf/region.jl")
 include("integrals/pm_store.jl")
@@ -105,6 +106,7 @@ using .DfDump
 using .DMRG
 using .Interfaces
 using .AimInterface
+using .AimH5Interface
 using .TREXIO  # Use the standalone TREXIO module
 using .TrexioInterface
 using .VaspInterface
@@ -122,7 +124,7 @@ export @ints, @moints, @hf, @uhf
 export @dfhf, @dfhf_positron, @dfuhf, @cc, @dfcc, @dfmp2, @bohf, @bouhf, @dfmcscf
 export @localize, @region
 export @fci, @ciphi, @sci, @ciϕ
-export @import_matrix, @export_molden, @export_wfx, export_aim_wfx
+export @import_matrix, @export_molden, @export_wfx, export_aim_wfx, @export_aimh5, export_aim_h5
 export @molpro_input, @molpro_output, @check_molproinfo
 # from Utils
 export last_energy
@@ -1637,6 +1639,21 @@ macro export_wfx(filename, kwargs...)
     $(esc(:@tryECinit))
     strfilename = @var2string($(esc(filename)), $(esc(strfilename)))
     export_aim_wfx($(esc(:EC)), strfilename; $(ekwa...))
+  end
+end
+
+"""
+    @export_aimh5(filename, kwargs...)
+
+  Export current wavefunction / density matrices to a canonical 14-group `aimh5` `1.0.0` HDF5 file.
+"""
+macro export_aimh5(filename, kwargs...)
+  strfilename = clean_exprstring(filename)
+  ekwa = [esc(a) for a in kwargs]
+  return quote
+    $(esc(:@tryECinit))
+    strfilename = @var2string($(esc(filename)), $(esc(strfilename)))
+    export_aim_h5($(esc(:EC)), strfilename; $(ekwa...))
   end
 end
 

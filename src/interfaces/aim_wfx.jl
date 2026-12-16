@@ -356,6 +356,8 @@ end
 
 Extract molecular geometry, unrolled Cartesian primitives, orbitals, occupations,
 state-specific 1-RDMs, and active 2-RDMs from `EC::ECInfo`.
+`state=0` selects the default first root; positive indices are one-based and are
+validated against the states present in the native wavefunction.
 """
 function collect_aim_payload(EC::ECInfo;
                              state::Int=0,
@@ -363,6 +365,7 @@ function collect_aim_payload(EC::ECInfo;
                              method_hint::AbstractString="",
                              energy::Union{Nothing,Real}=nothing,
                              rdm=nothing)
+  state >= 0 || throw(ArgumentError("state must be 0 (default) or a one-based state index"))
   !isempty(EC.system) || error("EC.system is empty; cannot export AIM wavefunction.")
   basisset = generate_basis(EC, "ao")
   prims, P_ao_prim = basis_to_raw_primitives(basisset)
@@ -374,7 +377,7 @@ function collect_aim_payload(EC::ECInfo;
   nuclear_charges = Vector{Float64}(undef, n_atoms)
   atom_coords = zeros(Float64, 3, n_atoms)
   for (iat, atom) in enumerate(EC.system)
-    sym = _element_symbol(atom.atomic_number, atom.name)
+    sym = _element_symbol(atom.atomic_number, atom.label)
     atom_names[iat] = "$(sym)$(iat)"
     atomic_numbers[iat] = atom.atomic_number
     chg = (iat <= length(basisset.centres)) ? Float64(basisset.centres[iat].charge) : Float64(atom.charge)
@@ -396,7 +399,10 @@ function collect_aim_payload(EC::ECInfo;
     nstates = Int(mc["nstates"])
     state_energies = Float64.(mc["state_energies"])
     weights = Float64.(mc["weights"])
-    target_state = state > 0 ? clamp(state, 1, nstates) : 1
+    nstates > 0 || throw(ArgumentError("MCSCF state count must be positive, got $nstates"))
+    target_state = state == 0 ? 1 : state
+    1 <= target_state <= nstates ||
+      throw(ArgumentError("Requested state $state is outside the available one-based MCSCF range 1:$nstates"))
 
     D1_states_raw = mc["D1_full_states"]
     P2_states_raw = mc["P2_states"]
@@ -437,6 +443,9 @@ function collect_aim_payload(EC::ECInfo;
       act, active_2rdms, mtag
     )
   end
+
+  state <= 1 ||
+    throw(ArgumentError("Requested state $state, but this wavefunction export contains only one state"))
 
   # Fetch orbitals from TREXIO dump if available
   orb = _resolve_orbital_snapshot(EC)
@@ -783,6 +792,8 @@ end
     export_aim_wfx(EC::ECInfo, path::AbstractString; state=0, title="", method_hint="", energy=nothing, rdm=nothing)
 
 Collect AIM wavefunction/RDM payload from `EC` and write an `AIM-WFX-3.0` file to `path`.
+`state=0` selects the default first root; positive indices are one-based and out-of-range
+requests raise `ArgumentError`.
 """
 function export_aim_wfx(EC::ECInfo, path::AbstractString;
                         state::Int=0,

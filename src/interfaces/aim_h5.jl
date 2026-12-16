@@ -388,6 +388,8 @@ end
     export_aim_h5(EC::ECInfo, path::AbstractString; state=0, title="", method_hint="", energy=nothing, rdm=nothing)
 
 Export `EC` wavefunction and reduced density matrices into a canonical 14-group `aimh5` `1.0.0` HDF5 file.
+`state=0` selects the default first root; positive indices are one-based and out-of-range
+requests raise `ArgumentError`.
 """
 function export_aim_h5(EC::ECInfo, path::AbstractString;
                        state::Int=0,
